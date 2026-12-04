@@ -3,7 +3,7 @@ name = "xmip-core-transport-as2"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-repository = "https://github.com/IlleNilsson/xmip-core-transport-as2"
+repository = "https://github.com/xmip-io/xmip-core-transport-as2"
 description = "AS2 transport: EDI over HTTP, RFC 4130 — one message is one Stream, its Party ids beside it, answered with a signed MDN; a Receive Location answers Parties, a Send Location posts to one. A xmip-core-transport technology."
 publish.workspace = true
 
