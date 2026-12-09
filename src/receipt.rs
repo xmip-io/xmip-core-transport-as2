@@ -55,22 +55,23 @@ impl Receipt {
         })
     }
 
-    /// The answer `verdict` earns: on acceptance the MDN, wrapped by
-    /// `signer`, or `200` where none was asked for; on refusal the error
-    /// MDN, wrapped by `signer`, or the `4xx` that says why where none was
-    /// asked for; `503` where Xmip could not complete the cycle.
+    /// The answer `verdict` earns, the receipt taken: on acceptance the
+    /// MDN, wrapped by `signer`, or `200` where none was asked for; on
+    /// refusal the error MDN, wrapped by `signer`, or the `4xx` that says
+    /// why where none was asked for; `503` where Xmip could not complete
+    /// the cycle.
     ///
     /// # Errors
     /// Where the signer could not sign the MDN.
-    pub fn answer(&self, verdict: Verdict, signer: &dyn Signer) -> Result<Response> {
-        let mdn = match (verdict, &self.mdn) {
+    pub fn answer(self, verdict: Verdict, signer: &dyn Signer) -> Result<Response> {
+        let mdn = match (verdict, self.mdn) {
             (Verdict::Failed, _) => {
                 return Ok(Response::new(server::FAILED)
                     .body(b"the message was not taken into custody; send it again"));
             }
             (Verdict::Accepted, None) => return Ok(Response::new(200)),
             (Verdict::Refused(why), None) => return Ok(Response::new(server::refused(why))),
-            (Verdict::Accepted, Some(mdn)) => mdn.clone(),
+            (Verdict::Accepted, Some(mdn)) => mdn,
             (Verdict::Refused(why), Some(mdn)) => mdn.refused(modifier(why)),
         };
         let wrapped = signer.wrap(mdn.entity())?;
@@ -105,7 +106,10 @@ mod tests {
         let message = Message::new("Buyer", "Seller", "sha-256", entity.clone());
         let receipt = Receipt::for_message(&message, &entity, "Seller").expect("receipt");
         let mdn = |verdict| {
-            let answer = receipt.answer(verdict, &Unsigned).expect("answered");
+            let answer = receipt
+                .clone()
+                .answer(verdict, &Unsigned)
+                .expect("answered");
             assert_eq!(answer.status, 200);
             assert_eq!(answer.header_value("AS2-To"), Some("Buyer"));
             Mdn::from_entity(&Entity::new(
@@ -125,7 +129,10 @@ mod tests {
             refused.disposition
         );
         assert_eq!(refused.mic, None);
-        let failed = receipt.answer(Verdict::Failed, &Unsigned).expect("failed");
+        let failed = receipt
+            .clone()
+            .answer(Verdict::Failed, &Unsigned)
+            .expect("failed");
         assert_eq!(failed.status, 503);
     }
 
@@ -135,7 +142,10 @@ mod tests {
         let mut message = Message::new("Buyer", "Seller", "sha-256", entity.clone());
         message.notification_to = None;
         let receipt = Receipt::for_message(&message, &entity, "Seller").expect("receipt");
-        let status = |verdict| receipt.answer(verdict, &Unsigned).expect("answered").status;
+        let status = |verdict| {
+            let answer = receipt.clone().answer(verdict, &Unsigned);
+            answer.expect("answered").status
+        };
         assert_eq!(status(Verdict::Accepted), 200);
         assert_eq!(status(Verdict::Refused(Refusal::Forbidden)), 403);
         assert_eq!(status(Verdict::Failed), 503);

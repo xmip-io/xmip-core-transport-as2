@@ -84,12 +84,12 @@ impl Message {
         request
     }
 
-    /// The message a POST carries.
+    /// The message a POST carries, taken: its body is the entity's.
     ///
     /// # Errors
     /// Where the request is not a POST, or `AS2-From`, `AS2-To` or
     /// `Message-ID` is missing — a peer that is not speaking AS2.
-    pub fn from_request(request: &Request) -> Result<Self> {
+    pub fn from_request(request: Request) -> Result<Self> {
         if request.method != "POST" {
             return Err(protocol_error(format!(
                 "an AS2 message is a POST, not a {}",
@@ -106,20 +106,25 @@ impl Message {
         let micalg = request
             .header_value("Disposition-Notification-Options")
             .and_then(requested_micalg);
+        let (from, to, message_id) = (
+            required("AS2-From")?,
+            required("AS2-To")?,
+            required("Message-ID")?,
+        );
+        let notification_to = request
+            .header_value("Disposition-Notification-To")
+            .map(str::to_string);
+        let content_type = request
+            .header_value("Content-Type")
+            .unwrap_or("application/octet-stream")
+            .to_owned();
         Ok(Self {
-            from: required("AS2-From")?,
-            to: required("AS2-To")?,
-            message_id: required("Message-ID")?,
-            notification_to: request
-                .header_value("Disposition-Notification-To")
-                .map(str::to_string),
+            from,
+            to,
+            message_id,
+            notification_to,
             micalg,
-            entity: Entity::new(
-                request
-                    .header_value("Content-Type")
-                    .unwrap_or("application/octet-stream"),
-                request.body.clone(),
-            ),
+            entity: Entity::new(content_type, request.body),
         })
     }
 
@@ -186,7 +191,7 @@ mod tests {
                 .expect("asked")
                 .ends_with("sha-256")
         );
-        let read = Message::from_request(&request).expect("read");
+        let read = Message::from_request(request).expect("read");
         assert_eq!(read, message);
         assert!(read.wants_receipt());
         assert!(read.message_id.starts_with('<'));
@@ -199,17 +204,17 @@ mod tests {
     #[test]
     fn a_post_without_the_party_headers_is_refused() {
         let request = Request::new("POST", "/as2").body(b"ISA");
-        assert!(Message::from_request(&request).is_err());
+        assert!(Message::from_request(request).is_err());
         let get = Request::new("GET", "/as2")
             .header("AS2-From", "a")
             .header("AS2-To", "b")
             .header("Message-ID", "<1@x>");
-        assert!(Message::from_request(&get).is_err());
+        assert!(Message::from_request(get).is_err());
         let bare = Request::new("POST", "/as2")
             .header("AS2-From", "a")
             .header("AS2-To", "b")
             .header("Message-ID", "<1@x>");
-        let message = Message::from_request(&bare).expect("read");
+        let message = Message::from_request(bare).expect("read");
         assert!(!message.wants_receipt());
         assert_eq!(message.entity.content_type, "application/octet-stream");
     }

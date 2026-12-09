@@ -10,8 +10,6 @@
 //! body; until 2026-09-24 this file split the body wherever the boundary's
 //! text appeared.
 
-use std::fmt::Write;
-
 use codec::base64;
 use codec::mime::{self, Part};
 use transport::error::{Result, protocol_error};
@@ -60,13 +58,13 @@ impl Mdn {
     /// processed to compute it over. A sending Party files it as the final
     /// answer and does not send the message again.
     #[must_use]
-    pub fn refused(&self, modifier: &str) -> Self {
+    pub fn refused(self, modifier: &str) -> Self {
         Self {
             disposition: format!(
                 "automatic-action/MDN-sent-automatically; processed/error: {modifier}"
             ),
             mic: None,
-            ..self.clone()
+            ..self
         }
     }
 
@@ -83,21 +81,20 @@ impl Mdn {
     #[must_use]
     pub fn entity(&self) -> Entity {
         let boundary = mime::boundary();
-        let mut fields = format!(
+        let mic = self.mic.as_ref().map_or_default(|(mic, micalg)| {
+            format!(
+                "Received-Content-MIC: {}, {micalg}\r\n",
+                base64::encode(mic)
+            )
+        });
+        let fields = format!(
             "Reporting-UA: xmip\r\nOriginal-Recipient: rfc822; {r}\r\n\
              Final-Recipient: rfc822; {r}\r\nOriginal-Message-ID: {id}\r\n\
-             Disposition: {d}\r\n",
+             Disposition: {d}\r\n{mic}",
             r = self.recipient,
             id = self.original_message_id,
             d = self.disposition
         );
-        if let Some((mic, micalg)) = &self.mic {
-            let _ = write!(
-                fields,
-                "Received-Content-MIC: {}, {micalg}\r\n",
-                base64::encode(mic)
-            );
-        }
         let outcome = if self.is_processed() {
             "processed"
         } else {
