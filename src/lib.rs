@@ -1,6 +1,9 @@
 #![forbid(unsafe_code)]
 // A Party's bytes are read with checked arithmetic and checked indexing.
-#![warn(clippy::arithmetic_side_effects, clippy::indexing_slicing)]
+#![cfg_attr(
+    not(test),
+    warn(clippy::arithmetic_side_effects, clippy::indexing_slicing)
+)]
 
 //! Streams that arrive as AS2 messages. One message is one Stream, the
 //! Party ids and the message id kept beside it.
@@ -215,13 +218,9 @@ impl As2Transport {
     /// The receipt the Party answered, taken, checked against the message
     /// sent as `sent`.
     fn verify_receipt(&self, response: Response, sent: &str, mic: &[u8]) -> Result<()> {
-        if !(200..300).contains(&response.status) {
-            let retryable = http::status::retryable(response.status);
-            return Err(TransportError {
-                message: format!("the Party answered {}", response.status),
-                retryable,
-            });
-        }
+        http::status::answered(response.status, || {
+            format!("the Party answered {}", response.status)
+        })?;
         let content_type = response
             .header_value("Content-Type")
             .unwrap_or_default()
