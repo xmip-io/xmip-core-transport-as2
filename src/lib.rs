@@ -381,7 +381,7 @@ mod tests {
     use std::io::{Read, Write};
     use transport::loopback::Loopback;
     use transport::socket;
-    use xcore::settings::Applies;
+    use xcore::settings::{Applies, given};
 
     fn secs(n: u64) -> Duration {
         Duration::from_secs(n)
@@ -396,13 +396,12 @@ mod tests {
 
     #[test]
     fn as2_declares_its_settings_and_reads_through_them() {
-        use xcore::settings::Given;
-        assert_eq!(As2Transport::SETTINGS.problems(), Vec::<String>::new());
-        let text = |name: &str, value: &str| (name.to_string(), Given::Text(value.to_string()));
+        use xcore::settings::given;
+        As2Transport::SETTINGS.assert_sound();
         let given = [
-            text("as2_id", "Buyer"),
-            text("to_party_id", "Seller"),
-            text("timeout", "30s"),
+            given("as2_id", "Buyer"),
+            given("to_party_id", "Seller"),
+            given("timeout", "30s"),
         ];
         let sent =
             As2Transport::open("as2://party:4080/as2", Applies::Send, &given).expect("built");
@@ -462,10 +461,7 @@ mod tests {
 
     #[test]
     fn a_receive_location_entered_as2s_never_listens_in_the_clear() {
-        let given = [(
-            "as2_id".to_string(),
-            xcore::settings::Given::Text("Seller".into()),
-        )];
+        let given = [given("as2_id", "Seller")];
         let secure =
             As2Transport::open("as2s://127.0.0.1:0/as2", Applies::Receive, &given).expect("built");
         let refused = secure.bind().expect_err("no TLS termination yet");
