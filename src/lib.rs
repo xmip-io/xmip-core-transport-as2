@@ -160,13 +160,13 @@ impl As2Transport {
     /// that says so before the error is returned.
     pub fn accept_one(&self, listener: &TcpListener) -> Result<Taken> {
         let clock = Arc::clone(self.connections.clock());
-        server::serve_one_from(listener, self.timeout, clock, |request, peer| {
-            let answered =
-                self.take(request.clone(), peer)
-                    .and_then(|(origin, body, receipt, sender)| {
-                        let answer = receipt.answer(Verdict::Accepted, &*self.signer)?;
-                        Ok((sender.taken(Taken::new(origin, body)), answer))
-                    });
+        server::serve_taken_from(listener, self.timeout, clock, |request, peer| {
+            let answered = self
+                .take(request, peer)
+                .and_then(|(origin, body, receipt, sender)| {
+                    let answer = receipt.answer(Verdict::Accepted, &*self.signer)?;
+                    Ok((sender.taken(Taken::new(origin, body)), answer))
+                });
             match answered {
                 Ok((taken, answer)) => (Ok(taken), answer),
                 Err(error) => {
@@ -194,7 +194,7 @@ impl As2Transport {
     /// entity unwrapped, and the receipt it earns once accepted.
     fn take(&self, request: Request, peer: SocketAddr) -> Result<Held> {
         let sender = server::Sender::of(&request, peer);
-        let at = format!("as2://{peer}{}", request.path);
+        let mut origin = format!("as2://{peer}{}", request.path);
         let mut message = Message::from_request(request)?;
         if message.to != self.me {
             return Err(protocol_error(format!(
@@ -204,11 +204,12 @@ impl As2Transport {
         }
         message.entity = self.signer.unwrap(message.entity)?;
         let receipt = Receipt::for_message(&message, &message.entity, &self.me)?;
-        let origin = format!(
-            "{at}?from={}&message-id={}",
-            message.from,
-            message.id.trim_matches(['<', '>'])
-        );
+        origin.extend([
+            "?from=",
+            message.from.as_str(),
+            "&message-id=",
+            message.id.trim_matches(['<', '>']),
+        ]);
         Ok((origin, message.entity.body, receipt, sender))
     }
 

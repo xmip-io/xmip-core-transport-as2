@@ -81,27 +81,31 @@ impl Mdn {
     #[must_use]
     pub fn entity(&self) -> Entity {
         let boundary = mime::boundary();
-        let mic = self.mic.as_ref().map_or_default(|(mic, micalg)| {
-            format!(
-                "Received-Content-MIC: {}, {micalg}\r\n",
-                base64::encode(mic)
-            )
-        });
-        let fields = format!(
+        let mut fields = format!(
             "Reporting-UA: xmip\r\nOriginal-Recipient: rfc822; {r}\r\n\
              Final-Recipient: rfc822; {r}\r\nOriginal-Message-ID: {id}\r\n\
-             Disposition: {d}\r\n{mic}",
+             Disposition: {d}\r\n",
             r = self.recipient,
             id = self.original_message_id,
             d = self.disposition
         );
+        if let Some((mic, micalg)) = &self.mic {
+            let digest = base64::encode(mic);
+            fields.extend([
+                "Received-Content-MIC: ",
+                digest.as_str(),
+                ", ",
+                micalg.as_str(),
+                "\r\n",
+            ]);
+        }
         let outcome = if self.is_processed() {
-            "processed"
+            "The message was processed."
         } else {
-            "not processed"
+            "The message was not processed."
         };
         let parts = [
-            Part::new(format!("The message was {outcome}.")).header("Content-Type", "text/plain"),
+            Part::new(outcome).header("Content-Type", "text/plain"),
             Part::new(fields).header("Content-Type", NOTIFICATION),
         ];
         Entity::new(
