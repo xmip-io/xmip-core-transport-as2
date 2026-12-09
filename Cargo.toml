@@ -31,6 +31,11 @@ net = { workspace = true, optional = true }
 # The estate's encoding primitives: the MIC, and it in base 64.
 codec = { workspace = true, optional = true }
 
+[dev-dependencies]
+# The loopback payloads the tests drive, from the capability's test
+# support and never a production build (ADR-0044).
+transport = { workspace = true, features = ["test-support"] }
+
 [lints]
 workspace = true
 

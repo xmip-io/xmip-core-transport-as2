@@ -6,7 +6,7 @@ use xcore::settings::{Applies, Kind, Presence, Setting, Settings};
 /// Every setting a Location takes beyond its address, the Party's endpoint
 /// a Send Location posts to, or the one a Receive Location listens at:
 /// `as2://host:port/as2`. The S/MIME certificate is the Location's
-/// credentials, not a setting.
+/// secret, not a setting.
 pub const SETTINGS: &Settings = &Settings {
     technology: env!("CARGO_PKG_NAME"),
     settings: &[

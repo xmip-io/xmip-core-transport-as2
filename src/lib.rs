@@ -1,4 +1,6 @@
 #![forbid(unsafe_code)]
+// A Party's bytes are read with checked arithmetic and checked indexing.
+#![warn(clippy::arithmetic_side_effects, clippy::indexing_slicing)]
 
 //! Streams that arrive as AS2 messages. One message is one Stream, the
 //! Party ids and the message id kept beside it.
@@ -199,7 +201,7 @@ impl As2Transport {
         let origin = format!(
             "{at}?from={}&message-id={}",
             message.from,
-            message.message_id.trim_matches(['<', '>'])
+            message.id.trim_matches(['<', '>'])
         );
         Ok((origin, message.entity.body, receipt, sender))
     }
@@ -210,8 +212,9 @@ impl As2Transport {
         transport::destination::named(target).unwrap_or(&self.endpoint)
     }
 
-    /// The receipt the Party answered, taken, checked against what was sent.
-    fn verify_receipt(&self, response: Response, sent: &Message, mic: &[u8]) -> Result<()> {
+    /// The receipt the Party answered, taken, checked against the message
+    /// sent as `sent`.
+    fn verify_receipt(&self, response: Response, sent: &str, mic: &[u8]) -> Result<()> {
         if !(200..300).contains(&response.status) {
             let retryable = http::status::retryable(response.status);
             return Err(TransportError {
@@ -225,10 +228,10 @@ impl As2Transport {
             .to_owned();
         let entity = Entity::new(content_type, response.body);
         let receipt = Mdn::from_entity(&self.signer.unwrap(entity)?)?;
-        if receipt.original_message_id != sent.message_id {
+        if receipt.original_message_id != sent {
             return Err(protocol_error(format!(
-                "a receipt for {}, not for {}",
-                receipt.original_message_id, sent.message_id
+                "a receipt for {}, not for {sent}",
+                receipt.original_message_id
             )));
         }
         if !receipt.is_processed() {
@@ -333,12 +336,12 @@ impl As2Transport {
         let mic = message::mic(self.signer.micalg(), &plain.body)?;
         let wrapped = self.signer.wrap(plain)?;
         let message = Message::new(&self.me, &self.party, self.signer.micalg(), wrapped).keyed(key);
-        let request = message.request(&endpoint.authority(), endpoint.path());
-        let offer = Offer::Http11;
-        let response = self
-            .connections
-            .exchange(&endpoint, self.timeout, offer, &request)?;
-        self.verify_receipt(response, &message, &mic)
+        let sent = message.id.clone();
+        let request = message.into_request(&endpoint.authority(), endpoint.path());
+        let response =
+            self.connections
+                .exchange(&endpoint, self.timeout, Offer::Http11, &request)?;
+        self.verify_receipt(response, &sent, &mic)
     }
 }
 
@@ -357,7 +360,7 @@ impl Configured for As2Transport {
     }
 
     fn configured(address: &str, settings: &xcore::settings::Read) -> Result<Self> {
-        // Unsigned until the Location's credentials supply the certificate.
+        // Unsigned until the Location's secret supplies the certificate.
         Ok(Self::new(
             address,
             settings.text("as2_id"),
@@ -373,7 +376,7 @@ impl Configured for As2Transport {
 
     /// Each caller's turn on a Receive Location, and an HTTP/2 peer's frames
     /// in a span both ways, counted on `clock`.
-    fn timed_by(mut self, clock: &std::sync::Arc<dyn xcore::Clock>) -> Self {
+    fn timed_by(mut self, clock: &Arc<dyn xcore::Clock>) -> Self {
         self.inbound = self.inbound.timed_by(clock);
         self.connections = self.connections.timed_by(clock);
         self
@@ -565,15 +568,7 @@ mod tests {
     #[test]
     fn the_loopback_returns_the_edges_whole() {
         let loopback = As2Transport::loopback();
-        let edges: [(&str, Vec<u8>); 6] = [
-            ("empty", Vec::new()),
-            ("one byte", vec![0x2a]),
-            ("every byte", (0..=255).collect()),
-            ("nul run", vec![0; 512]),
-            ("high bytes", vec![0xff; 512]),
-            ("crlf storm", b"\r\n".repeat(400)),
-        ];
-        for (name, payload) in edges {
+        for (name, payload) in transport::payload::edge_payloads() {
             assert_eq!(
                 loopback.round(&payload).expect(name).bytes,
                 payload,
@@ -621,7 +616,7 @@ mod tests {
             let (mut reader, mut writer) = socket::split(stream).expect("split");
             let request = read_request(&mut reader).expect("read").expect("one");
             let message = Message::from_request(request).expect("as2");
-            let wrong = Mdn::processed(&message.message_id, "Seller", vec![0; 32], "sha-256");
+            let wrong = Mdn::processed(&message.id, "Seller", vec![0; 32], "sha-256");
             let entity = wrong.entity();
             let answer = Response::new(200)
                 .header("Content-Type", &entity.content_type)

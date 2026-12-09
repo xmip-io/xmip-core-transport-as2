@@ -26,7 +26,7 @@ use crate::signer::{Entity, Signer};
 
 /// The answer a message waits for.
 #[derive(Clone, Debug)]
-pub struct Receipt {
+pub(crate) struct Receipt {
     me: String,
     party: String,
     /// The MDN, where the Party asked for one.
@@ -40,11 +40,11 @@ impl Receipt {
     /// # Errors
     /// Where the Party asked for its MIC in a digest this crate does not
     /// compute.
-    pub fn for_message(message: &Message, entity: &Entity, me: &str) -> Result<Self> {
+    pub(crate) fn for_message(message: &Message, entity: &Entity, me: &str) -> Result<Self> {
         let mdn = if message.wants_receipt() {
             let micalg = message.micalg.as_deref().unwrap_or("sha-256");
             let mic = message::mic(micalg, &entity.body)?;
-            Some(Mdn::processed(&message.message_id, me, mic, micalg))
+            Some(Mdn::processed(&message.id, me, mic, micalg))
         } else {
             None
         };
@@ -63,7 +63,7 @@ impl Receipt {
     ///
     /// # Errors
     /// Where the signer could not sign the MDN.
-    pub fn answer(self, verdict: Verdict, signer: &dyn Signer) -> Result<Response> {
+    pub(crate) fn answer(self, verdict: Verdict, signer: &dyn Signer) -> Result<Response> {
         let mdn = match (verdict, self.mdn) {
             (Verdict::Failed, _) => {
                 return Ok(Response::new(server::FAILED)
@@ -75,12 +75,14 @@ impl Receipt {
             (Verdict::Refused(why), Some(mdn)) => mdn.refused(modifier(why)),
         };
         let wrapped = signer.wrap(mdn.entity())?;
-        Ok(Response::new(200)
-            .header("AS2-Version", message::VERSION)
-            .header("AS2-From", &self.me)
-            .header("AS2-To", &self.party)
-            .header("Content-Type", &wrapped.content_type)
-            .body(&wrapped.body))
+        Ok(Response {
+            body: wrapped.body,
+            ..Response::new(200)
+                .header("AS2-Version", message::VERSION)
+                .header("AS2-From", &self.me)
+                .header("AS2-To", &self.party)
+                .header("Content-Type", &wrapped.content_type)
+        })
     }
 }
 

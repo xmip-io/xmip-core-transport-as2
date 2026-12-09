@@ -122,7 +122,7 @@ impl Mdn {
         let notification = parts
             .iter()
             .find(|part| part.content_type().map(mime::media_type).as_deref() == Some(NOTIFICATION))
-            .map(|part| String::from_utf8_lossy(&part.body).into_owned())
+            .map(|part| String::from_utf8_lossy(&part.body))
             .ok_or_else(|| protocol_error("a report with no disposition notification in it"))?;
         let field = |name: &str| {
             notification.lines().find_map(|line| {
@@ -207,7 +207,7 @@ mod tests {
             "{body}"
         );
         let wrong = Entity::new(
-            entity.content_type.clone(),
+            entity.content_type,
             body.replace("AQID", "not base64!").into_bytes(),
         );
         assert_eq!(Mdn::from_entity(&wrong).expect("read").mic, None);
