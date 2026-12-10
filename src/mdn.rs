@@ -10,8 +10,6 @@
 //! body; until 2026-09-24 this file split the body wherever the boundary's
 //! text appeared.
 
-use std::fmt::Write;
-
 use codec::base64;
 use codec::mime::{self, Part};
 use transport::error::{Result, protocol_error};
@@ -60,13 +58,13 @@ impl Mdn {
     /// processed to compute it over. A sending Party files it as the final
     /// answer and does not send the message again.
     #[must_use]
-    pub fn refused(&self, modifier: &str) -> Self {
+    pub fn refused(self, modifier: &str) -> Self {
         Self {
             disposition: format!(
                 "automatic-action/MDN-sent-automatically; processed/error: {modifier}"
             ),
             mic: None,
-            ..self.clone()
+            ..self
         }
     }
 
@@ -92,19 +90,22 @@ impl Mdn {
             d = self.disposition
         );
         if let Some((mic, micalg)) = &self.mic {
-            let _ = write!(
-                fields,
-                "Received-Content-MIC: {}, {micalg}\r\n",
-                base64::encode(mic)
-            );
+            let digest = base64::encode(mic);
+            fields.extend([
+                "Received-Content-MIC: ",
+                digest.as_str(),
+                ", ",
+                micalg.as_str(),
+                "\r\n",
+            ]);
         }
         let outcome = if self.is_processed() {
-            "processed"
+            "The message was processed."
         } else {
-            "not processed"
+            "The message was not processed."
         };
         let parts = [
-            Part::new(format!("The message was {outcome}.")).header("Content-Type", "text/plain"),
+            Part::new(outcome).header("Content-Type", "text/plain"),
             Part::new(fields).header("Content-Type", NOTIFICATION),
         ];
         Entity::new(
@@ -125,7 +126,7 @@ impl Mdn {
         let notification = parts
             .iter()
             .find(|part| part.content_type().map(mime::media_type).as_deref() == Some(NOTIFICATION))
-            .map(|part| String::from_utf8_lossy(&part.body).into_owned())
+            .map(|part| String::from_utf8_lossy(&part.body))
             .ok_or_else(|| protocol_error("a report with no disposition notification in it"))?;
         let field = |name: &str| {
             notification.lines().find_map(|line| {
@@ -210,7 +211,7 @@ mod tests {
             "{body}"
         );
         let wrong = Entity::new(
-            entity.content_type.clone(),
+            entity.content_type,
             body.replace("AQID", "not base64!").into_bytes(),
         );
         assert_eq!(Mdn::from_entity(&wrong).expect("read").mic, None);

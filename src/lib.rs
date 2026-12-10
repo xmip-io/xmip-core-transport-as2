@@ -1,4 +1,9 @@
 #![forbid(unsafe_code)]
+// A Party's bytes are read with checked arithmetic and checked indexing.
+#![cfg_attr(
+    not(test),
+    warn(clippy::arithmetic_side_effects, clippy::indexing_slicing)
+)]
 
 //! Streams that arrive as AS2 messages. One message is one Stream, the
 //! Party ids and the message id kept beside it.
@@ -56,7 +61,10 @@ pub use signer::{Entity, Signer, Unsigned};
 #[cfg(feature = "default")]
 use transport::error::{Result, TransportError, protocol_error};
 #[cfg(feature = "default")]
-use transport::{Acknowledgement, Arrived, Configured, Directions, Taken, Transport, Verdict};
+use transport::{
+    Acknowledgement, Arrived, Configured, Directions, Taken, Transport, Verdict,
+    configured::Keeping,
+};
 #[cfg(feature = "default")]
 use xcore::settings::Settings;
 
@@ -89,6 +97,22 @@ pub struct As2Transport {
     connections: Connections,
     /// The listener a Receive Location keeps, and Parties' connections.
     inbound: Inbound,
+}
+
+/// The Parties, where, and what is kept: a signer has nothing to show.
+#[cfg(feature = "default")]
+impl std::fmt::Debug for As2Transport {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("As2Transport")
+            .field("endpoint", &self.endpoint)
+            .field("me", &self.me)
+            .field("party", &self.party)
+            .field("micalg", &self.signer.micalg())
+            .field("timeout", &self.timeout)
+            .field("connections", &self.connections)
+            .field("inbound", &self.inbound)
+            .finish_non_exhaustive()
+    }
 }
 
 #[cfg(feature = "default")]
@@ -136,7 +160,7 @@ impl As2Transport {
     /// that says so before the error is returned.
     pub fn accept_one(&self, listener: &TcpListener) -> Result<Taken> {
         let clock = Arc::clone(self.connections.clock());
-        server::serve_one_from(listener, self.timeout, clock, |request, peer| {
+        server::serve_taken_from(listener, self.timeout, clock, |request, peer| {
             let answered = self
                 .take(request, peer)
                 .and_then(|(origin, body, receipt, sender)| {
@@ -156,7 +180,7 @@ impl As2Transport {
     /// What one POST from `peer` is heard as: a message that waits for its
     /// receipt, or a refusal answered at once with the status that says
     /// why, its Party turned away while the receive goes on for the others.
-    fn hear(&self, request: &Request, peer: SocketAddr) -> Heard<Held> {
+    fn hear(&self, request: Request, peer: SocketAddr) -> Heard<Held> {
         match self.take(request, peer) {
             Ok(heard) => Heard::Waiting(heard),
             Err(error) => {
@@ -166,30 +190,27 @@ impl As2Transport {
         }
     }
 
-    /// The message a request from `peer` carries: its origin, its entity
-    /// unwrapped, and the receipt it earns once accepted.
-    fn take(&self, request: &Request, peer: SocketAddr) -> Result<Held> {
-        let message = Message::from_request(request)?;
+    /// The message a request from `peer` carries, taken: its origin, its
+    /// entity unwrapped, and the receipt it earns once accepted.
+    fn take(&self, request: Request, peer: SocketAddr) -> Result<Held> {
+        let sender = server::Sender::of(&request, peer);
+        let mut origin = format!("as2://{peer}{}", request.path);
+        let mut message = Message::from_request(request)?;
         if message.to != self.me {
             return Err(protocol_error(format!(
                 "a message for {}, and this Party is {}",
                 message.to, self.me
             )));
         }
-        let entity = self.signer.unwrap(message.entity.clone())?;
-        let receipt = Receipt::for_message(&message, &entity, &self.me)?;
-        let origin = format!(
-            "as2://{peer}{}?from={}&message-id={}",
-            request.path,
-            message.from,
-            message.message_id.trim_matches(['<', '>'])
-        );
-        Ok((
-            origin,
-            entity.body,
-            receipt,
-            server::Sender::of(request, peer),
-        ))
+        message.entity = self.signer.unwrap(message.entity)?;
+        let receipt = Receipt::for_message(&message, &message.entity, &self.me)?;
+        origin.extend([
+            "?from=",
+            message.from.as_str(),
+            "&message-id=",
+            message.id.trim_matches(['<', '>']),
+        ]);
+        Ok((origin, message.entity.body, receipt, sender))
     }
 
     /// Where a target names the Party's endpoint itself, or is empty and
@@ -198,24 +219,22 @@ impl As2Transport {
         transport::destination::named(target).unwrap_or(&self.endpoint)
     }
 
-    /// The receipt the Party answered, checked against what was sent.
-    fn verify_receipt(&self, response: &Response, sent: &Message, mic: &[u8]) -> Result<()> {
-        if !(200..300).contains(&response.status) {
-            let retryable = http::status::retryable(response.status);
-            return Err(TransportError {
-                message: format!("the Party answered {}", response.status),
-                retryable,
-            });
-        }
-        let entity = Entity::new(
-            response.header_value("Content-Type").unwrap_or_default(),
-            response.body.clone(),
-        );
+    /// The receipt the Party answered, taken, checked against the message
+    /// sent as `sent`.
+    fn verify_receipt(&self, response: Response, sent: &str, mic: &[u8]) -> Result<()> {
+        http::status::answered(response.status, || {
+            format!("the Party answered {}", response.status)
+        })?;
+        let content_type = response
+            .header_value("Content-Type")
+            .unwrap_or_default()
+            .to_owned();
+        let entity = Entity::new(content_type, response.body);
         let receipt = Mdn::from_entity(&self.signer.unwrap(entity)?)?;
-        if receipt.original_message_id != sent.message_id {
+        if receipt.original_message_id != sent {
             return Err(protocol_error(format!(
-                "a receipt for {}, not for {}",
-                receipt.original_message_id, sent.message_id
+                "a receipt for {}, not for {sent}",
+                receipt.original_message_id
             )));
         }
         if !receipt.is_processed() {
@@ -274,15 +293,14 @@ impl Transport for As2Transport {
     fn receive_up_to(&self, _most: usize) -> Result<Vec<Arrived>> {
         let (heard, reply) = self
             .inbound
-            .next(self.timeout, |request, peer| self.hear(&request, peer))?;
+            .next(self.timeout, |request, peer| self.hear(request, peer))?;
         let (origin, body, receipt, sender) = heard;
         let reply = reply.ok_or_else(|| protocol_error("a message answered unheard"))?;
         let signer = Arc::clone(&self.signer);
         let acknowledgement = Acknowledgement::deferred(move |verdict| {
             // A receipt that cannot be signed lets the Party go unanswered
             // — the dropped reply shuts its connection — and it resends.
-            let answer = receipt.answer(verdict, &*signer)?;
-            reply.answer(&answer)
+            reply.answer(receipt.answer(verdict, &*signer)?)
         });
         Ok(vec![sender.on(Arrived::whole(
             origin,
@@ -301,8 +319,7 @@ impl Transport for As2Transport {
     /// ([`message::message_id_of`]): what a receiving Party detects a
     /// message sent again by, and what its MDN answers.
     fn send_from(&self, target: &str, outgoing: transport::Outgoing<'_>) -> Result<()> {
-        let bytes: &[u8] = &outgoing.gather()?;
-        self.post(target, bytes, outgoing.key())
+        self.post(target, outgoing.gather()?.into_owned(), outgoing.key())
     }
 
     /// The Parties turned away at their own connection: a POST that is not
@@ -314,19 +331,20 @@ impl Transport for As2Transport {
 
 #[cfg(feature = "default")]
 impl As2Transport {
-    /// The one send: one message posted to the Party and its MDN verified.
-    fn post(&self, target: &str, bytes: &[u8], key: Option<&str>) -> Result<()> {
+    /// The one send: one message, its bytes taken, posted to the Party and
+    /// its MDN verified.
+    fn post(&self, target: &str, bytes: Vec<u8>, key: Option<&str>) -> Result<()> {
         let endpoint = Endpoint::parse_under(self.resolve(target), &SCHEMES)?;
-        let plain = Entity::new("application/octet-stream", bytes.to_vec());
+        let plain = Entity::new("application/octet-stream", bytes);
         let mic = message::mic(self.signer.micalg(), &plain.body)?;
         let wrapped = self.signer.wrap(plain)?;
         let message = Message::new(&self.me, &self.party, self.signer.micalg(), wrapped).keyed(key);
-        let request = message.request(&endpoint.authority(), endpoint.path());
-        let offer = Offer::Http11;
-        let response = self
-            .connections
-            .exchange(&endpoint, self.timeout, offer, &request)?;
-        self.verify_receipt(&response, &message, &mic)
+        let sent = message.id.clone();
+        let request = message.into_request(&endpoint.authority(), endpoint.path());
+        let response =
+            self.connections
+                .exchange(&endpoint, self.timeout, Offer::Http11, &request)?;
+        self.verify_receipt(response, &sent, &mic)
     }
 }
 
@@ -345,7 +363,7 @@ impl Configured for As2Transport {
     }
 
     fn configured(address: &str, settings: &xcore::settings::Read) -> Result<Self> {
-        // Unsigned until the Location's credentials supply the certificate.
+        // Unsigned until the Location's secret supplies the certificate.
         Ok(Self::new(
             address,
             settings.text("as2_id"),
@@ -353,24 +371,21 @@ impl Configured for As2Transport {
         ))
     }
 
-    /// Each caller's turn on a Receive Location taking at most `turn`.
-    fn turning_within(mut self, turn: Duration) -> Self {
-        self.inbound = self.inbound.turning_within(turn);
-        self
-    }
+    /// The listener every receive takes from, bound where a Receive
+    /// Location listens ([`As2Transport::bind`]), and each caller's turn on
+    /// it.
+    const KEPT: Option<Keeping<Self>> = Some(Keeping {
+        kept: |me| &me.inbound,
+        kept_mut: |me| &mut me.inbound,
+        bind: Self::bind,
+    });
 
-    /// Each callers turn on a Receive Location, and an HTTP/2 peers frames
-    /// in a span both ways, counted on clock.
-    fn timed_by(mut self, clock: &std::sync::Arc<dyn xcore::Clock>) -> Self {
+    /// Each caller's turn on a Receive Location, and an HTTP/2 peer's frames
+    /// in a span both ways, counted on `clock`.
+    fn timed_by(mut self, clock: &Arc<dyn xcore::Clock>) -> Self {
         self.inbound = self.inbound.timed_by(clock);
         self.connections = self.connections.timed_by(clock);
         self
-    }
-
-    /// The listener every receive takes from, bound where a Receive
-    /// Location listens ([`As2Transport::bind`]).
-    fn listening(&self) -> Result<Option<&str>> {
-        self.inbound.bound(|| self.bind()).map(Some)
     }
 }
 
@@ -549,15 +564,7 @@ mod tests {
     #[test]
     fn the_loopback_returns_the_edges_whole() {
         let loopback = As2Transport::loopback();
-        let edges: [(&str, Vec<u8>); 6] = [
-            ("empty", Vec::new()),
-            ("one byte", vec![0x2a]),
-            ("every byte", (0..=255).collect()),
-            ("nul run", vec![0; 512]),
-            ("high bytes", vec![0xff; 512]),
-            ("crlf storm", b"\r\n".repeat(400)),
-        ];
-        for (name, payload) in edges {
+        for (name, payload) in transport::payload::edge_payloads() {
             assert_eq!(
                 loopback.round(&payload).expect(name).bytes,
                 payload,
@@ -604,8 +611,8 @@ mod tests {
             let (stream, _) = socket::accept_tcp(&listener, Some(secs(2))).expect("accept");
             let (mut reader, mut writer) = socket::split(stream).expect("split");
             let request = read_request(&mut reader).expect("read").expect("one");
-            let message = Message::from_request(&request).expect("as2");
-            let wrong = Mdn::processed(&message.message_id, "Seller", vec![0; 32], "sha-256");
+            let message = Message::from_request(request).expect("as2");
+            let wrong = Mdn::processed(&message.id, "Seller", vec![0; 32], "sha-256");
             let entity = wrong.entity();
             let answer = Response::new(200)
                 .header("Content-Type", &entity.content_type)
