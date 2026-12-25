@@ -74,7 +74,7 @@ use crate::receipt::Receipt;
 /// A message heard: its origin, its entity's body unwrapped, the receipt
 /// it earns, and what the request said of its sender.
 #[cfg(feature = "default")]
-type Held = (String, Vec<u8>, Receipt, server::Sender);
+type Held = (String, Vec<u8>, Receipt, server::Sender, (String, String));
 
 /// What a POST that is not this Party's AS2 message is answered: `503`
 /// where saying it again may succeed, `400` where it will not.
@@ -161,12 +161,12 @@ impl As2Transport {
     pub fn accept_one(&self, listener: &TcpListener) -> Result<Taken> {
         let clock = Arc::clone(self.connections.clock());
         server::serve_taken_from(listener, self.timeout, clock, |request, peer| {
-            let answered = self
-                .take(request, peer)
-                .and_then(|(origin, body, receipt, sender)| {
-                    let answer = receipt.answer(Verdict::Accepted, &*self.signer)?;
-                    Ok((sender.taken(Taken::new(origin, body)), answer))
-                });
+            let answered =
+                self.take(request, peer)
+                    .and_then(|(origin, body, receipt, sender, _)| {
+                        let answer = receipt.answer(Verdict::Accepted, &*self.signer)?;
+                        Ok((sender.taken(Taken::new(origin, body)), answer))
+                    });
             match answered {
                 Ok((taken, answer)) => (Ok(taken), answer),
                 Err(error) => {
@@ -210,7 +210,13 @@ impl As2Transport {
             "&message-id=",
             message.id.trim_matches(['<', '>']),
         ]);
-        Ok((origin, message.entity.body, receipt, sender))
+        Ok((
+            origin,
+            message.entity.body,
+            receipt,
+            sender,
+            (message.from, message.id),
+        ))
     }
 
     /// Where a target names the Party's endpoint itself, or is empty and
@@ -294,7 +300,7 @@ impl Transport for As2Transport {
         let (heard, reply) = self
             .inbound
             .next(self.timeout, |request, peer| self.hear(request, peer))?;
-        let (origin, body, receipt, sender) = heard;
+        let (origin, body, receipt, sender, (from, id)) = heard;
         let reply = reply.ok_or_else(|| protocol_error("a message answered unheard"))?;
         let signer = Arc::clone(&self.signer);
         let acknowledgement = Acknowledgement::deferred(move |verdict| {
@@ -302,11 +308,14 @@ impl Transport for As2Transport {
             // — the dropped reply shuts its connection — and it resends.
             reply.answer(receipt.answer(verdict, &*signer)?)
         });
-        Ok(vec![sender.on(Arrived::whole(
-            origin,
-            body,
-            acknowledgement,
-        ))])
+        Ok(vec![sender.on(
+            Arrived::whole(origin, body, acknowledgement).with_record(&[
+                "as2",
+                &from,
+                &self.me,
+                id.trim_matches(['<', '>']),
+            ]),
+        )])
     }
 
     fn sending(&self) -> transport::Sending {
@@ -534,6 +543,7 @@ mod tests {
         let first = arrived.remove(0);
         assert!(first.defers());
         assert!(!buyer.is_finished(), "no answer before the verdict");
+        assert!(first.source_record().is_some());
         first.failed().expect("failed");
         assert_eq!(taken(&seller).bytes, b"ISA", "sent again and taken");
         seller
