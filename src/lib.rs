@@ -228,7 +228,7 @@ impl As2Transport {
             origin,
             message.entity.body,
             receipt,
-            sender,
+            sender.payload(message.entity.content_type),
             (message.from, message.id),
         ))
     }
