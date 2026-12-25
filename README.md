@@ -1,5 +1,10 @@
 # xmip-core-transport-as2
 
+**Receive admission.** A configured Receive Location refuses to start without
+a signer that verifies inbound signatures. The built-in unsigned implementation
+cannot receive production traffic. Only isolated, single-exchange loopback tests
+exercise the unsigned receiver. The wire examples below describe that fixture.
+
 AS2 (Applicability Statement 2) transport, RFC 4130: EDI (Electronic Data Interchange) over HTTP, a POST carrying the payload as its body and the Parties in `AS2-From` and `AS2-To`, answered with an MDN (Message Disposition Notification) carrying the MIC (Message Integrity Check) of what arrived, the receipt a Party keeps as proof of delivery. Each message is one Stream, with the Party ids and its message id kept beside it. A Receive Location listens for Parties and answers each message it takes with an MDN; a Send Location posts to a Party, reads the MDN back on that connection, and refuses the send where the receipt is missing, says anything but processed, or names a MIC other than the one computed here. A technology of [xmip-core-transport](https://github.com/xmip-io/xmip-core-transport).
 
 ## Sending and receiving

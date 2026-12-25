@@ -48,10 +48,10 @@ impl Loopback for As2Transport {
     /// A bound Party waiting for its one message.
     fn far_end(&self) -> Result<Box<dyn FarEnd>> {
         let party = self.unsigned_twin();
-        Ok(Box::new(Listening::new(
-            move |listener: &TcpListener| party.accept_one(listener),
-            self.bind()?,
-        )))
+        Ok(Box::new(Listening::bound(
+            move |listener: &TcpListener| party.serve_one(listener),
+            "127.0.0.1:0",
+        )?))
     }
 
     /// The other Party posts to this one's path at `address`.

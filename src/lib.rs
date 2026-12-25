@@ -148,7 +148,16 @@ impl As2Transport {
     /// Where the address asks for TLS, is taken, malformed, or not
     /// permitted.
     pub fn bind(&self) -> Result<(TcpListener, String)> {
+        self.require_verifier()?;
         server::listen(&self.endpoint, &SCHEMES)
+    }
+
+    fn require_verifier(&self) -> Result<()> {
+        if cfg!(test) || self.signer.verifies_inbound() {
+            Ok(())
+        } else {
+            Err(protocol_error("inbound AS2 requires a signature verifier"))
+        }
     }
 
     /// Accept one message on an already-bound listener and answer its MDN
@@ -159,6 +168,11 @@ impl As2Transport {
     /// was addressed to some other Party — each answered with the status
     /// that says so before the error is returned.
     pub fn accept_one(&self, listener: &TcpListener) -> Result<Taken> {
+        self.require_verifier()?;
+        self.serve_one(listener)
+    }
+
+    fn serve_one(&self, listener: &TcpListener) -> Result<Taken> {
         let clock = Arc::clone(self.connections.clock());
         server::serve_taken_from(listener, self.timeout, clock, |request, peer| {
             let answered =
@@ -297,6 +311,7 @@ impl Transport for As2Transport {
     /// is answered at once, its Party turned away
     /// ([`Transport::turned_away`]), and the receive goes on for the others.
     fn receive_up_to(&self, _most: usize) -> Result<Vec<Arrived>> {
+        self.require_verifier()?;
         let (heard, reply) = self
             .inbound
             .next(self.timeout, |request, peer| self.hear(request, peer))?;

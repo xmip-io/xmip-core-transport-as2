@@ -33,6 +33,12 @@ impl Entity {
 /// A signer is applied to the message and, where the Party asked for a
 /// signed receipt, to the MDN as well — RFC 4130 sections 5 and 7.
 pub trait Signer: Send + Sync {
+    /// Whether this implementation requires a verified inbound signature.
+    /// Custom signers must explicitly attest that they reject unsigned input.
+    fn verifies_inbound(&self) -> bool {
+        false
+    }
+
     /// The digest the MDN's `Received-Content-MIC` names, as the
     /// `Disposition-Notification-Options` header spells it: `sha-256`.
     fn micalg(&self) -> &'static str;
