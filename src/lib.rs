@@ -41,6 +41,8 @@ pub mod message;
 #[cfg(feature = "default")]
 mod receipt;
 #[cfg(feature = "default")]
+mod settings;
+#[cfg(feature = "default")]
 pub mod signer;
 
 #[cfg(feature = "default")]
@@ -61,12 +63,7 @@ pub use signer::{Entity, Signer, Unsigned};
 #[cfg(feature = "default")]
 use transport::error::{Result, TransportError, protocol_error};
 #[cfg(feature = "default")]
-use transport::{
-    Acknowledgement, Arrived, Configured, Directions, Taken, Transport, Verdict,
-    configured::Keeping,
-};
-#[cfg(feature = "default")]
-use xcore::settings::Settings;
+use transport::{Acknowledgement, Arrived, Directions, Taken, Transport, Verdict};
 
 #[cfg(feature = "default")]
 use crate::receipt::Receipt;
@@ -372,52 +369,12 @@ impl As2Transport {
     }
 }
 
-#[cfg(feature = "default")]
-impl Configured for As2Transport {
-    const SETTINGS: &'static Settings = declaration::SETTINGS;
-    const SCHEMES: &'static [&'static str] = declaration::SCHEMES;
-
-    /// The whole address: its scheme says whether TLS guards the endpoint.
-    fn own_terms(address: &str) -> &str {
-        address
-    }
-
-    fn timeout_kept(&mut self) -> Option<&mut dyn transport::configured::TimeoutKept> {
-        Some(&mut self.timeout)
-    }
-
-    fn configured(address: &str, settings: &xcore::settings::Read) -> Result<Self> {
-        // Unsigned until the Location's secret supplies the certificate.
-        Ok(Self::new(
-            address,
-            settings.text("as2_id"),
-            settings.optional_text("to_party_id").unwrap_or_default(),
-        ))
-    }
-
-    /// The listener every receive takes from, bound where a Receive
-    /// Location listens ([`As2Transport::bind`]), and each caller's turn on
-    /// it.
-    const KEPT: Option<Keeping<Self>> = Some(Keeping {
-        kept: |me| &me.inbound,
-        kept_mut: |me| &mut me.inbound,
-        bind: Self::bind,
-    });
-
-    /// Each caller's turn on a Receive Location, and an HTTP/2 peer's frames
-    /// in a span both ways, counted on `clock`.
-    fn timed_by(mut self, clock: &Arc<dyn xcore::Clock>) -> Self {
-        self.inbound = self.inbound.timed_by(clock);
-        self.connections = self.connections.timed_by(clock);
-        self
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use net::http::{read_request, write_response};
     use std::io::{Read, Write};
+    use transport::Configured;
     use transport::loopback::Loopback;
     use transport::socket;
     use xcore::settings::{Applies, given};
