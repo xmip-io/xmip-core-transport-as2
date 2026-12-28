@@ -336,6 +336,12 @@ impl Transport for As2Transport {
         )
     }
 
+    fn taking(&self) -> transport::Taking {
+        transport::Taking::Whole(
+            "the message is decrypted and its signature checked over all of it",
+        )
+    }
+
     /// The key is the message's `Message-ID`, `<key@xmip>`
     /// ([`message::message_id_of`]): what a receiving Party detects a
     /// message sent again by, and what its MDN answers.
