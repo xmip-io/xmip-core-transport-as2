@@ -243,7 +243,7 @@ impl As2Transport {
             format!("the Party answered {}", response.status)
         })?;
         let content_type = response
-            .header_value("Content-Type")
+            .header_value(codec::header::CONTENT_TYPE)
             .unwrap_or_default()
             .to_owned();
         let entity = Entity::new(content_type, response.body);
@@ -362,7 +362,7 @@ impl As2Transport {
     /// its MDN verified.
     fn post(&self, target: &str, bytes: Vec<u8>, key: Option<&str>) -> Result<()> {
         let endpoint = Endpoint::parse_under(self.resolve(target), &SCHEMES)?;
-        let plain = Entity::new("application/octet-stream", bytes);
+        let plain = Entity::new(codec::mime::OCTET_STREAM, bytes);
         let mic = message::mic(self.signer.micalg(), &plain.body)?;
         let wrapped = self.signer.wrap(plain)?;
         let message = Message::new(&self.me, &self.party, self.signer.micalg(), wrapped).keyed(key);
@@ -603,7 +603,7 @@ mod tests {
             let wrong = Mdn::processed(&message.id, "Seller", vec![0; 32], "sha-256");
             let entity = wrong.entity();
             let answer = Response::new(200)
-                .header("Content-Type", &entity.content_type)
+                .header(codec::header::CONTENT_TYPE, &entity.content_type)
                 .body(&entity.body);
             write_response(&mut writer, &answer).expect("answered");
         });

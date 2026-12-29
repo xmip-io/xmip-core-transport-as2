@@ -65,12 +65,12 @@ impl Message {
     #[must_use]
     pub fn into_request(self, authority: &str, path: &str) -> Request {
         let mut request = Request::new("POST", path)
-            .header("Host", authority)
+            .header(codec::header::HOST, authority)
             .header("AS2-Version", VERSION)
             .header("AS2-From", &self.from)
             .header("AS2-To", &self.to)
             .header("Message-ID", &self.id)
-            .header("Content-Type", &self.entity.content_type);
+            .header(codec::header::CONTENT_TYPE, &self.entity.content_type);
         if let Some(to) = &self.notification_to {
             request = request.header("Disposition-Notification-To", to);
         }
@@ -118,8 +118,8 @@ impl Message {
             .header_value("Disposition-Notification-To")
             .map(str::to_string);
         let content_type = request
-            .header_value("Content-Type")
-            .unwrap_or("application/octet-stream")
+            .header_value(codec::header::CONTENT_TYPE)
+            .unwrap_or(codec::mime::OCTET_STREAM)
             .to_owned();
         Ok(Self {
             from,
@@ -187,11 +187,14 @@ mod tests {
 
     #[test]
     fn a_message_reads_back_off_the_request_it_wrote() {
-        let entity = Entity::new("application/edi-x12", b"ISA*00*".to_vec());
+        let entity = Entity::new(codec::mime::EDI_X12, b"ISA*00*".to_vec());
         let message = Message::new("Buyer", "Seller", "sha-256", entity);
         let request = message.clone().into_request("as2.seller:8080", "/as2");
         assert_eq!(request.header_value("AS2-From"), Some("Buyer"));
-        assert_eq!(request.header_value("Host"), Some("as2.seller:8080"));
+        assert_eq!(
+            request.header_value(codec::header::HOST),
+            Some("as2.seller:8080")
+        );
         assert!(
             request
                 .header_value("Disposition-Notification-Options")
@@ -223,7 +226,7 @@ mod tests {
             .header("Message-ID", "<1@x>");
         let message = Message::from_request(bare).expect("read");
         assert!(!message.wants_receipt());
-        assert_eq!(message.entity.content_type, "application/octet-stream");
+        assert_eq!(message.entity.content_type, codec::mime::OCTET_STREAM);
     }
 
     #[test]

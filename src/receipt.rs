@@ -81,7 +81,7 @@ impl Receipt {
                 .header("AS2-Version", message::VERSION)
                 .header("AS2-From", &self.me)
                 .header("AS2-To", &self.party)
-                .header("Content-Type", &wrapped.content_type)
+                .header(codec::header::CONTENT_TYPE, &wrapped.content_type)
         })
     }
 }
@@ -104,7 +104,7 @@ mod tests {
 
     #[test]
     fn acceptance_answers_the_mdn_refusal_an_error_mdn_and_failure_503() {
-        let entity = Entity::new("application/edi-x12", b"ISA".to_vec());
+        let entity = Entity::new(codec::mime::EDI_X12, b"ISA".to_vec());
         let message = Message::new("Buyer", "Seller", "sha-256", entity.clone());
         let receipt = Receipt::for_message(&message, &entity, "Seller").expect("receipt");
         let mdn = |verdict| {
@@ -115,7 +115,9 @@ mod tests {
             assert_eq!(answer.status, 200);
             assert_eq!(answer.header_value("AS2-To"), Some("Buyer"));
             Mdn::from_entity(&Entity::new(
-                answer.header_value("Content-Type").unwrap_or_default(),
+                answer
+                    .header_value(codec::header::CONTENT_TYPE)
+                    .unwrap_or_default(),
                 answer.body.clone(),
             ))
             .expect("an MDN")
@@ -140,7 +142,7 @@ mod tests {
 
     #[test]
     fn a_party_that_asked_for_no_mdn_hears_http_statuses() {
-        let entity = Entity::new("application/edi-x12", b"ISA".to_vec());
+        let entity = Entity::new(codec::mime::EDI_X12, b"ISA".to_vec());
         let mut message = Message::new("Buyer", "Seller", "sha-256", entity.clone());
         message.notification_to = None;
         let receipt = Receipt::for_message(&message, &entity, "Seller").expect("receipt");

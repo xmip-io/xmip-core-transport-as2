@@ -105,8 +105,8 @@ impl Mdn {
             "The message was not processed."
         };
         let parts = [
-            Part::new(outcome).header("Content-Type", "text/plain"),
-            Part::new(fields).header("Content-Type", NOTIFICATION),
+            Part::new(outcome).header(codec::header::CONTENT_TYPE, mime::PLAIN_TEXT),
+            Part::new(fields).header(codec::header::CONTENT_TYPE, NOTIFICATION),
         ];
         Entity::new(
             format!("{REPORT}; boundary=\"{boundary}\""),
@@ -120,7 +120,7 @@ impl Mdn {
     /// Where the entity is not a `multipart/report` with a disposition
     /// notification in it, or the notification lacks its message id.
     pub fn from_entity(entity: &Entity) -> Result<Self> {
-        let boundary = mime::boundary_of(&entity.content_type, "multipart/report")?;
+        let boundary = mime::boundary_of(&entity.content_type, mime::REPORT)?;
         let parts = mime::read(&entity.body, boundary)
             .map_err(|refusal| protocol_error(refusal.to_string()))?;
         let notification = parts
@@ -161,7 +161,7 @@ mod tests {
     fn a_receipt_reads_back_off_the_entity_it_wrote() {
         let mdn = Mdn::processed("<1@buyer>", "Seller", vec![1, 2, 3, 250], "sha-256");
         let entity = mdn.entity();
-        assert!(entity.content_type.starts_with("multipart/report"));
+        assert!(entity.content_type.starts_with(mime::REPORT));
         assert!(entity.body.starts_with(b"--=_xmip_"));
         let read = Mdn::from_entity(&entity).expect("read");
         assert_eq!(read, mdn);
@@ -170,7 +170,7 @@ mod tests {
 
     #[test]
     fn an_answer_that_is_not_a_report_is_refused() {
-        assert!(Mdn::from_entity(&Entity::new("text/plain", b"ok".to_vec())).is_err());
+        assert!(Mdn::from_entity(&Entity::new(mime::PLAIN_TEXT, b"ok".to_vec())).is_err());
         assert!(Mdn::from_entity(&Entity::new(REPORT, b"no boundary".to_vec())).is_err());
         let hollow = Entity::new(
             format!("{REPORT}; boundary=b"),
