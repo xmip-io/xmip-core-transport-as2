@@ -29,9 +29,9 @@ A keyed send (`Outgoing::key`) carries the Journey's identifier in the `Message-
 
 ## Security
 
-- **The wire.** A receive listens in the clear: a Receive Location entered `as2s://` is refused as it binds (`http::server::listen`; ADR-0033, amendment 2026-11-13). A send to an `as2s://` or `https://` endpoint goes over Xmip's TLS (Transport Layer Security), [xmip-core-library-tls](https://github.com/xmip-io/xmip-core-library-tls), through the http technology's, which the `tls` feature turns on and the service links.
+- **The wire.** A Receive Location entered `as2://` listens in the clear; one entered `as2s://` terminates TLS (Transport Layer Security) with the node's `[provision.receive]` certificate (`http::inbound::Inbound::guarded_by`), and is refused as it binds on a node that names none. A send to an `as2s://` or `https://` endpoint goes over Xmip's TLS (Transport Layer Security), [xmip-core-library-tls](https://github.com/xmip-io/xmip-core-library-tls), through the http technology's, which the `tls` feature turns on and the service links.
 - **What it presents.** Nothing: the crate declares no frame, so a Location naming a secret is refused as the node starts. The message and the MDN go out as they are: the one `Signer` is `signer::Unsigned`, the exchange two Xmip nodes on one wire agree on and a Party's test bench accepts, and nothing hands the crate another.
-- **Not spoken yet.** TLS on receive (open problem 68); S/MIME signing and encryption of the message and its MDN, which need a CMS (Cryptographic Message Syntax) engine (open problem 52). Open problem 278 holds both.
+- **Not spoken yet.** S/MIME signing and encryption of the message and its MDN, which need a CMS (Cryptographic Message Syntax) engine (open problem 52). Open problem 278 holds both.
 
 ## The declaration
 

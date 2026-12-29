@@ -46,7 +46,7 @@ mod settings;
 pub mod signer;
 
 #[cfg(feature = "default")]
-use std::{net::SocketAddr, net::TcpListener, sync::Arc, time::Duration};
+use std::{net::TcpListener, sync::Arc, time::Duration};
 
 #[cfg(feature = "default")]
 use http::{endpoint::Connections, endpoint::Offer, inbound::Heard, inbound::Inbound, server};
@@ -138,15 +138,15 @@ impl As2Transport {
     }
 
     /// Bind at the endpoint's authority as the far end Parties post to,
-    /// in the clear, and report the address actually assigned: `as2s://`
-    /// is refused as asking for TLS (`http::server::listen`).
+    /// and report the address actually assigned: `as2s://` in TLS by the
+    /// node's guard, refused on a node with none (`Inbound::listen`).
     ///
     /// # Errors
-    /// Where the address asks for TLS, is taken, malformed, or not
-    /// permitted.
+    /// Where the address asks for TLS and nothing guards, is taken,
+    /// malformed, or not permitted.
     pub fn bind(&self) -> Result<(TcpListener, String)> {
         self.require_verifier()?;
-        server::listen(&self.endpoint, &SCHEMES)
+        self.inbound.listen(&self.endpoint, &SCHEMES)
     }
 
     fn require_verifier(&self) -> Result<()> {
@@ -173,7 +173,7 @@ impl As2Transport {
         let clock = Arc::clone(self.connections.clock());
         server::serve_taken_from(listener, self.timeout, clock, |request, peer| {
             let answered =
-                self.take(request, peer)
+                self.take(request, &peer)
                     .and_then(|(origin, body, receipt, sender, _)| {
                         let answer = receipt.answer(Verdict::Accepted, &*self.signer)?;
                         Ok((sender.taken(Taken::new(origin, body)), answer))
@@ -191,7 +191,7 @@ impl As2Transport {
     /// What one POST from `peer` is heard as: a message that waits for its
     /// receipt, or a refusal answered at once with the status that says
     /// why, its Party turned away while the receive goes on for the others.
-    fn hear(&self, request: Request, peer: SocketAddr) -> Heard<Held> {
+    fn hear(&self, request: Request, peer: &server::Peer) -> Heard<Held> {
         match self.take(request, peer) {
             Ok(heard) => Heard::Waiting(heard),
             Err(error) => {
@@ -203,7 +203,7 @@ impl As2Transport {
 
     /// The message a request from `peer` carries, taken: its origin, its
     /// entity unwrapped, and the receipt it earns once accepted.
-    fn take(&self, request: Request, peer: SocketAddr) -> Result<Held> {
+    fn take(&self, request: Request, peer: &server::Peer) -> Result<Held> {
         let sender = server::Sender::of(&request, peer);
         let mut origin = format!("as2://{peer}{}", request.path);
         let mut message = Message::from_request(request)?;
