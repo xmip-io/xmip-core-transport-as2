@@ -19,7 +19,7 @@
 //!
 //! S/MIME signing and encryption need a certificate. The envelope and the
 //! MDN are here; the signer is a [`Signer`] that
-//! `xmip-core-authenticate-certificate` supplies, and without one the
+//! `xmip-core-identity-certificate` supplies, and without one the
 //! exchange is [`Unsigned`] — two Xmip nodes on one wire, or a Party's test
 //! bench. The http technology carries the request, the answer and the
 //! endpoint; TLS is its `tls` feature (ADR-0033).

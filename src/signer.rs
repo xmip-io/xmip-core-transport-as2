@@ -3,7 +3,7 @@
 //! RFC 4130 wraps the payload in S/MIME: `multipart/signed` with a
 //! `pkcs7-signature` part, or `application/pkcs7-mime` enveloped for the
 //! Party's certificate. Both need a certificate and a private key, and
-//! those are the business of `xmip-core-authenticate-certificate`, which the
+//! those are the business of `xmip-core-identity-certificate`, which the
 //! manifest names as this technology's dependency: it supplies a [`Signer`]
 //! and this crate applies it to every message and every MDN. Until it does,
 //! [`Unsigned`] carries the entity as it is, which is the exchange two Xmip

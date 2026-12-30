@@ -17,7 +17,7 @@ path = "src/lib.rs"
 # and the request, the answer and the endpoint are read there. The MIC the
 # MDN carries back (RFC 4130 section 7.3.1) is the estate's SHA-256
 # (codec::digest). Standard library otherwise. The S/MIME signer the manifest names,
-# xmip-core-authenticate-certificate, plugs in through the Signer trait. Its
+# xmip-core-identity-certificate, plugs in through the Signer trait. Its
 # declaration takes the capability's `timeout`
 # (`transport::configured::timeout`).
 transport = { workspace = true }
